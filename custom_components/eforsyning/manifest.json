@@ -1,6 +1,7 @@
 {
   "domain": "eforsyning",
   "name": "EForsyning",
+  "after_dependencies": ["recorder"],
   "codeowners": [
     "@kpoppel"
   ],

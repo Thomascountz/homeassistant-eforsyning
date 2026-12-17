@@ -98,6 +98,29 @@ plant list response.
 
 Depending on checking the switch for heating or water supply, a specific set of sensors are made available to Home Assistant.
 
+### Daily heat in the Energy dashboard
+
+With Recorder enabled, each heating installation has a `<name> daily heat`
+statistic in kWh (`eforsyning:heat_energy_<entry_id>`). In Energy settings,
+select this statistic **instead of the existing meter sensor**. Selecting both
+counts the same heat twice. The sensors and their `data` attributes are unchanged.
+If you switch installations, create a new entry so the two meters keep separate histories.
+
+On startup the integration requests daily readings for the current and previous
+supplier billing years, where available. Each six-hour refresh checks the current
+year for late readings and corrections. At rollover it also checks the closing year.
+The statistic labels each day at midnight in Copenhagen, regardless of when the
+reading arrived. This is a daily total, not an hourly usage profile.
+
+The import requests unsmoothed consumption, skips blank readings and logs intervals
+longer than a day rather than estimating daily usage. Gaps can therefore leave the
+imported total below the supplier's billing total.
+
+To check a supplier's daily data, compare an unsmoothed `getforbrug` response
+with the portal over a known gap. Compare the `ENG1` register's `Forbrug` and
+unit for each `FraDatoStr` to `TilDatoStr` interval. If the supplier labels a
+missing day as a one-day zero, the import cannot distinguish it from a measured zero.
+
 ### Sensors for heating supply
 
 Many sensors are created - 14 in total actually.  The naming scheme is `sensor.eforsyning.<name>`. (Unless you changed the "eforsyning" name).

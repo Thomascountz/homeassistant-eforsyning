@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -16,7 +16,10 @@ def test_integration_can_be_imported() -> None:
     assert DOMAIN == "eforsyning"
 
 
-async def test_setup_entry_uses_mocked_api(hass, enable_custom_integrations) -> None:
+@pytest.mark.parametrize("water", (True, False))
+async def test_setup_entry_uses_mocked_api(
+    recorder_mock, hass, enable_custom_integrations, water, caplog
+) -> None:
     # MockConfigEntry is the test equivalent of an entry created in HA's UI.
     # Version 3 is the current entry version, so this test exercises setup
     # rather than the legacy migration path.
@@ -29,12 +32,21 @@ async def test_setup_entry_uses_mocked_api(hass, enable_custom_integrations) -> 
             "supplierid": "supplier",
             "entityname": "Test heating",
             "billing_period_skew": False,
-            "is_water_supply": True,
+            "is_water_supply": water,
         },
     )
     entry.add_to_hass(hass)
 
+    def history_unavailable(year):
+        try:
+            raise ConnectionError("https://example.invalid/?id=test-only-token")
+        except ConnectionError as err:
+            raise HTTPFailed("History is unavailable") from err
+
     class FakeApi:
+        heat_billing_years = range(2025, 2026)
+        get_daily_heat = Mock(side_effect=history_unavailable)
+
         # The integration calls these methods from an executor. The fake keeps
         # the same synchronous API while returning deterministic test data.
         def __init__(self, *args) -> None:
@@ -62,13 +74,19 @@ async def test_setup_entry_uses_mocked_api(hass, enable_custom_integrations) -> 
         # stores it in hass.data. The first refresh runs as a background
         # task, so wait for pending tasks to finish before asserting.
         assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     # The fake API result crossed the same coordinator boundary as real data.
     assert hass.data[DOMAIN][entry.entry_id]["coordinator"].data == {"water-start": 1.0}
     # AsyncMock records awaits, so this verifies that platform setup was handed
     # off exactly once after the coordinator became ready.
     forward_setups.assert_awaited_once()
+    if water:
+        FakeApi.get_daily_heat.assert_not_called()
+    else:
+        FakeApi.get_daily_heat.assert_called_once_with(2025)
+        assert "billing year 2025 (HTTPFailed)" in caplog.text
+        assert "test-only-token" not in caplog.text
 
 
 class ScriptedApi:

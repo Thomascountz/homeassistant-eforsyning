@@ -1,3 +1,5 @@
+from datetime import date
+import json
 from unittest.mock import Mock, patch
 
 import pytest
@@ -276,3 +278,42 @@ def test_parse_billing_mwh_units_unchanged() -> None:
     assert result["energy-use-prognosis"] == 5505.0
     assert result["amount-remaining"] == 123.45
     assert result["billing"]["Amount-Total"] == 5000.0
+
+
+def test_daily_heat_uses_unsmoothed_eng1_intervals(caplog) -> None:
+    api = make_api()
+    api._x_session_id = "test"
+
+    def line(start, end, amount, unit):
+        return {
+            "FraDatoStr": f"{start}-12-2025",
+            "TilDatoStr": f"{end}-12-2025",
+            "ForventetForbrugENG1": "999",
+            "TForbrugsTaellevaerk": [
+                {"IndexNavn": "M3", "Forbrug": "999", "Enhed_Txt": "M3"},
+                {"IndexNavn": "ENG1", "Forbrug": amount, "Enhed_Txt": unit},
+            ],
+        }
+
+    rows = [
+        line("01", "02", "1.200,5", "kWh"),
+        line("02", "03", "0,012", "MWh"),
+        line("03", "04", "0,036", "Gj"),
+        line("04", "05", "0", "kWh"),
+        line("05", "06", "", "kWh"),
+        line("06", "09", "24", "kWh"),
+        line("09", "10", "15", "unknown"),
+        line("10", "11", "NaN", "kWh"),
+    ]
+    with patch(POST, return_value=response(200, {"ForbrugsLinjer": {"TForbrugsLinje": rows}})) as post:
+        assert api.get_daily_heat(2025) == {
+            date(2025, 12, 1): 1200.5,
+            date(2025, 12, 2): 12,
+            date(2025, 12, 3): 10,
+            date(2025, 12, 4): 0,
+        }
+    request = json.loads(post.call_args.kwargs["data"])
+    assert request["AarsMaerke"] == 2025
+    assert request["Aflaesningsfilter"] == "afDagsvis"
+    assert request["AflaesningsUdjaevning"] == request["MedForventetForbrug"] == "false"
+    assert "2025-12-06 to 2025-12-09" in caplog.text

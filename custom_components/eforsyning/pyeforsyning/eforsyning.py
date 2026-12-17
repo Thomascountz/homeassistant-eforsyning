@@ -2,13 +2,14 @@
 Primary public module for eforsyning.dk API wrapper.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from datetime import timedelta
 import json
 import requests
 import http
 import logging
 import hashlib
+import math
 import time
 
 # Test
@@ -133,7 +134,7 @@ class Eforsyning:
         ## Must be a string - see where it is used.
         self._asset_id = "1"
         self._user_id = None
-        self._first_year = None
+        self._move_in_date = None
         self._installation_id = "1"
         self._access_token = ""
         self._latest_year = 2000
@@ -167,7 +168,9 @@ class Eforsyning:
             )
 
         self._user_id = result_json["id"]
-        self._first_year = datetime.strptime(result_json["indflyttet"], "%d-%m-%Y").year
+        self._move_in_date = datetime.strptime(
+            result_json["indflyttet"], "%d-%m-%Y"
+        ).date()
 
     def _get_installations(self):
         """
@@ -302,6 +305,7 @@ class Eforsyning:
         month=False,
         day=False,
         include_expected_reading=True,
+        smooth_daily=True,
     ):
         """
         Call time series API on eforsyning.dk. Defaults to yesterdays data.
@@ -356,7 +360,7 @@ class Eforsyning:
         data_average = "false"
         if day:
             data_filter = "afDagsvis"
-            data_average = "true"
+            data_average = "true" if smooth_daily else "false"
 
         data_exp_read = "false"
         if include_expected_reading:
@@ -407,6 +411,61 @@ class Eforsyning:
         )
 
         return result.json()
+
+    @property
+    def heat_billing_years(self) -> range:
+        """The last two supplier billing years available for this account."""
+        current_start = datetime.strptime(self._latest_year_begin, "%d-%m-%Y").date()
+        first = (
+            self._latest_year - 1
+            if self._move_in_date < current_start
+            else self._latest_year
+        )
+        return range(first, self._latest_year + 1)
+
+    def get_daily_heat(self, year: int) -> dict[date, float]:
+        """Return measured single-day ENG1 consumption in kWh."""
+        if self._configured_installation_id not in (None, self._installation_id):
+            raise HTTPFailed("Configured heat installation is not available")
+        result = self._get_time_series(
+            year=year, day=True, smooth_daily=False, include_expected_reading=False
+        )
+        lines = result["ForbrugsLinjer"]
+        if str(lines.get("AntLinjer")) == "0":
+            return {}
+
+        readings = {}
+        scales = {"kwh": 1, "mwh": 1000, "gj": 1 / 0.0036}
+        for line in lines["TForbrugsLinje"]:
+            start = datetime.strptime(line["FraDatoStr"], "%d-%m-%Y").date()
+            end = datetime.strptime(line["TilDatoStr"], "%d-%m-%Y").date()
+            if end - start != timedelta(days=1):
+                _LOGGER.warning("Skipping non-daily heat interval %s to %s", start, end)
+                continue
+            for meter in line.get("TForbrugsTaellevaerk", ()):
+                if meter["IndexNavn"] != "ENG1":
+                    continue
+                value = meter.get("Forbrug")
+                if value is None or not str(value).strip():
+                    continue
+                unit = (meter.get("Enhed_Txt") or "").strip().lower()
+                if unit not in scales:
+                    _LOGGER.warning(
+                        "Skipping heat reading on %s with unit %r", start, unit
+                    )
+                    continue
+                try:
+                    kwh = (
+                        self._stof(value, scale=scales[unit])
+                        if isinstance(value, str)
+                        else round(value * scales[unit], 3)
+                    )
+                except (TypeError, ValueError):
+                    _LOGGER.warning("Skipping invalid heat reading on %s", start)
+                    continue
+                if math.isfinite(kwh):
+                    readings[start] = kwh
+        return readings
 
     def _get_billing_details(self):
         ## Prices of the energy used can be fetched as well
@@ -578,7 +637,7 @@ class Eforsyning:
         if self._is_water_supply == False:
             # Retrieve year data for the past max. 5 years.
             year_result = []
-            years_to_fetch = min(self._latest_year - self._first_year, 5)
+            years_to_fetch = min(self._latest_year - self._move_in_date.year, 5)
             start_year = self._latest_year - years_to_fetch
             for year_count in range(years_to_fetch + 1):
                 year_data = self._get_time_series(year=start_year + year_count)

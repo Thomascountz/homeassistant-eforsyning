@@ -7,6 +7,7 @@ from custom_components.eforsyning.coordinator import EforsyningUpdateCoordinator
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.importlib import async_import_module
 
 from .const import DOMAIN
 
@@ -50,6 +51,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         installation_id,
     )
     coordinator = EforsyningUpdateCoordinator(hass, api, entry)
+    if not is_water_supply and "recorder" in hass.config.components:
+        statistics = await async_import_module(hass, f"{__package__}.statistics")
+        statistics.async_setup_statistics(hass, entry, coordinator)
     # Fetch the first data in the background so Home Assistant startup does
     # not wait for the login and download. The sensors show no value until
     # the data has arrived.
