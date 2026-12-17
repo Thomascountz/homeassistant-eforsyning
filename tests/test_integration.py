@@ -1,3 +1,4 @@
+from datetime import date
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -5,9 +6,90 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.eforsyning.const import DOMAIN
+from custom_components.eforsyning.const import DOMAIN, HEATING_ENERGY_SENSOR_TYPES
 from custom_components.eforsyning.coordinator import EforsyningUpdateCoordinator
-from custom_components.eforsyning.pyeforsyning.eforsyning import HTTPFailed
+from custom_components.eforsyning.pyeforsyning.eforsyning import Eforsyning, HTTPFailed
+from custom_components.eforsyning.sensor import EforsyningSensor
+
+
+def test_statistics_share_sensor_refresh_across_january_rollover(freezer) -> None:
+    freezer.move_to("2026-01-08")
+    api = Eforsyning("user", "password", "supplier", False, False)
+    api._latest_year = 2025
+    api._latest_year_begin = "01-01-2025"
+    api._move_in_date = date(2025, 1, 1)
+
+    def day(start, end, amount, **flags):
+        return {
+            "FraDatoStr": f"0{start}-01-2026",
+            "TilDatoStr": f"0{end}-01-2026",
+            "Tempfrem": "",
+            "TempRetur": "",
+            "Forv_Retur": "",
+            "Afkoling": "",
+            "ForventetAflaesningENG1": "",
+            "ForventetForbrugENG1": "999",
+            "ForventetAflaesningM3": "",
+            "ForventetForbrugM3": "",
+            "TForbrugsTaellevaerk": [
+                {
+                    "IndexNavn": "ENG1",
+                    "Enhed_Txt": "kWh",
+                    "Start": "",
+                    "Slut": "",
+                    "Forbrug": amount,
+                },
+                {
+                    "IndexNavn": "M3",
+                    "Enhed_Txt": "M3",
+                    "Start": "",
+                    "Slut": "",
+                    "Forbrug": "",
+                },
+            ],
+            **flags,
+        }
+
+    daily = {
+        "AarStart": "01-01-2026",
+        "AarSlut": "31-12-2026",
+        "ForbrugsLinjer": {
+            "AntLinjer": "3",
+            "TForbrugsLinje": [
+                day(1, 2, "12", Fiktiv="False"),
+                day(2, 3, "7,5", Fiktiv="True"),
+                day(3, 4, "0"),
+            ],
+        },
+    }
+    with (
+        patch.multiple(
+            api,
+            _get_ebrugerinfo=Mock(),
+            _get_installations=Mock(),
+            _get_latest_year=Mock(),
+            _parse_result_totals_line=Mock(return_value={"Temp-Return": 0}),
+            _get_billing_details=Mock(),
+            _parse_result_billing=Mock(return_value={}),
+        ),
+        patch.object(api, "_get_time_series", side_effect=[{}, daily]) as fetch,
+    ):
+        data = api.get_latest()
+        assert list(api.heat_billing_years) == [2025, 2026]
+        assert api.get_daily_heat(2026) == {
+            date(2026, 1, 1): 12,
+            date(2026, 1, 2): 7.5,
+            date(2026, 1, 3): 0,
+        }
+        assert fetch.call_count == 2  # Annual totals and one daily request.
+
+    description = next(d for d in HEATING_ENERGY_SENSOR_TYPES if d.key == "energy-used")
+    sensor = EforsyningSensor("Heat", Mock(data=data), description, "test")
+    assert sensor.extra_state_attributes["data"] == [
+        {"date": "2026-01-02", "value": 12, "calculated": False},
+        {"date": "2026-01-03", "value": 7.5, "calculated": True},
+        {"date": "2026-01-04", "value": 0},
+    ]
 
 
 def test_integration_can_be_imported() -> None:

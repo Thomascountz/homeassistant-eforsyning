@@ -1,6 +1,6 @@
 # eforsyning
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Default-orange.svg)](https://github.com/custom-components/hacs)
+[![HACS custom repository](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/Thomascountz/homeassistant-eforsyning)
 
 The `eforsyning`component is a Home Assistant custom component for monitoring your regional heating supply data from eforsyning.dk
 
@@ -13,11 +13,10 @@ The `eforsyning`component is a Home Assistant custom component for monitoring yo
   2. Configure the `eforsyning` sensor.
   3. Restart Home Assistant.
 
-### Installation with HACS (Home Assistant Community Store)
-  1. Ensure that [HACS](https://hacs.xyz/) is installed.
-  2. Search for and install the `eforsyning` integration.
-  3. Configure the `eforsyning` sensor.
-  4. Restart Home Assistant.
+### Installation with Marketplace or HACS
+  1. Add `https://github.com/Thomascountz/homeassistant-eforsyning` as a custom integration repository.
+  2. Download **Eforsyning** from that repository and restart Home Assistant.
+  3. Add **EForsyning** in **Settings -> Devices & services**, or keep your existing entry if updating.
 
 ## Development and testing
 ---
@@ -103,23 +102,25 @@ Depending on checking the switch for heating or water supply, a specific set of 
 With Recorder enabled, each heating installation has a `<name> daily heat`
 statistic in kWh (`eforsyning:heat_energy_<entry_id>`). In Energy settings,
 select this statistic **instead of the existing meter sensor**. Selecting both
-counts the same heat twice. The sensors and their `data` attributes are unchanged.
+counts the same heat twice.
 If you switch installations, create a new entry so the two meters keep separate histories.
 
 On startup the integration requests daily readings for the current and previous
 supplier billing years, where available. Each six-hour refresh checks the current
 year for late readings and corrections. At rollover it also checks the closing year.
-The statistic labels each day at midnight in Copenhagen, regardless of when the
-reading arrived. This is a daily total, not an hourly usage profile.
+Energy uses the consumption day (`FraDatoStr`) at midnight in Copenhagen. A
+one-day interval ending September 15 appears on September 14 in Energy; the
+readings CSV and the sensor's `data` attribute use the closing date (`TilDatoStr`).
 
-The import requests unsmoothed consumption, skips blank readings and logs intervals
-longer than a day rather than estimating daily usage. Gaps can therefore leave the
-imported total below the supplier's billing total.
+The import uses the portal's daily `ENG1` consumption (`Forbrug`), not its
+forecast. Between meter readings, the supplier can allocate consumption across
+days. These daily amounts are not independent meter readings. **Energy used**
+includes `calculated` on its `data` points when the supplier provides the
+`Fiktiv` flag; Energy stores only the kWh. If the supplier still returns only
+a multi-day total or a blank value, the integration does not invent a daily split.
 
-To check a supplier's daily data, compare an unsmoothed `getforbrug` response
-with the portal over a known gap. Compare the `ENG1` register's `Forbrug` and
-unit for each `FraDatoStr` to `TilDatoStr` interval. If the supplier labels a
-missing day as a one-day zero, the import cannot distinguish it from a measured zero.
+On upgrade the next successful import fills and corrects the existing statistic
+in place. There is no need to reconfigure Energy or delete its history.
 
 ### Sensors for heating supply
 

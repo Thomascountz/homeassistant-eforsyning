@@ -280,7 +280,7 @@ def test_parse_billing_mwh_units_unchanged() -> None:
     assert result["billing"]["Amount-Total"] == 5000.0
 
 
-def test_daily_heat_uses_unsmoothed_eng1_intervals(caplog) -> None:
+def test_daily_heat_imports_allocated_consumption_not_forecasts(caplog) -> None:
     api = make_api()
     api._x_session_id = "test"
 
@@ -297,15 +297,18 @@ def test_daily_heat_uses_unsmoothed_eng1_intervals(caplog) -> None:
 
     rows = [
         line("01", "02", "1.200,5", "kWh"),
-        line("02", "03", "0,012", "MWh"),
+        {**line("02", "03", "0,012", "MWh"), "Fiktiv": "True"},
         line("03", "04", "0,036", "Gj"),
         line("04", "05", "0", "kWh"),
         line("05", "06", "", "kWh"),
         line("06", "09", "24", "kWh"),
         line("09", "10", "15", "unknown"),
         line("10", "11", "NaN", "kWh"),
+        {**line("11", "12", "99", "kWh"), "EkskluderetMedFilter": "True"},
     ]
-    with patch(POST, return_value=response(200, {"ForbrugsLinjer": {"TForbrugsLinje": rows}})) as post:
+    with patch(
+        POST, return_value=response(200, {"ForbrugsLinjer": {"TForbrugsLinje": rows}})
+    ) as post:
         assert api.get_daily_heat(2025) == {
             date(2025, 12, 1): 1200.5,
             date(2025, 12, 2): 12,
@@ -315,5 +318,5 @@ def test_daily_heat_uses_unsmoothed_eng1_intervals(caplog) -> None:
     request = json.loads(post.call_args.kwargs["data"])
     assert request["AarsMaerke"] == 2025
     assert request["Aflaesningsfilter"] == "afDagsvis"
-    assert request["AflaesningsUdjaevning"] == request["MedForventetForbrug"] == "false"
+    assert request["AflaesningsUdjaevning"] == "true"
     assert "2025-12-06 to 2025-12-09" in caplog.text

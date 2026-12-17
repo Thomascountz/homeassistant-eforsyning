@@ -3,14 +3,14 @@
   "name": "EForsyning",
   "after_dependencies": ["recorder"],
   "codeowners": [
-    "@kpoppel"
+    "@Thomascountz"
   ],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/kpoppel/homeassistant-eforsyning",
+  "documentation": "https://github.com/Thomascountz/homeassistant-eforsyning",
   "homekit": {},
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/kpoppel/homeassistant-eforsyning/issues",
+  "issue_tracker": "https://github.com/Thomascountz/homeassistant-eforsyning/issues",
   "requirements": [],
   "ssdp": [],
   "version": "1.4.0",

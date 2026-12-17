@@ -140,6 +140,7 @@ class Eforsyning:
         self._latest_year = 2000
         self._latest_year_begin = ""
         self._latest_year_end = ""
+        self._daily_heat_lines: tuple[int, dict] | None = None
 
     def _get_ebrugerinfo(self):
         """
@@ -305,7 +306,6 @@ class Eforsyning:
         month=False,
         day=False,
         include_expected_reading=True,
-        smooth_daily=True,
     ):
         """
         Call time series API on eforsyning.dk. Defaults to yesterdays data.
@@ -360,7 +360,7 @@ class Eforsyning:
         data_average = "false"
         if day:
             data_filter = "afDagsvis"
-            data_average = "true" if smooth_daily else "false"
+            data_average = "true"
 
         data_exp_read = "false"
         if include_expected_reading:
@@ -415,6 +415,10 @@ class Eforsyning:
     @property
     def heat_billing_years(self) -> range:
         """The last two supplier billing years available for this account."""
+        if self._daily_heat_lines and self._daily_heat_lines[0] > self._latest_year:
+            # The January request succeeded before the supplier updated its marker.
+            year = self._daily_heat_lines[0]
+            return range(year - 1, year + 1)
         current_start = datetime.strptime(self._latest_year_begin, "%d-%m-%Y").date()
         first = (
             self._latest_year - 1
@@ -424,19 +428,23 @@ class Eforsyning:
         return range(first, self._latest_year + 1)
 
     def get_daily_heat(self, year: int) -> dict[date, float]:
-        """Return measured single-day ENG1 consumption in kWh."""
+        """Return supplier-reported ENG1 consumption per day, including allocated days."""
         if self._configured_installation_id not in (None, self._installation_id):
             raise HTTPFailed("Configured heat installation is not available")
-        result = self._get_time_series(
-            year=year, day=True, smooth_daily=False, include_expected_reading=False
-        )
-        lines = result["ForbrugsLinjer"]
+        if self._daily_heat_lines and self._daily_heat_lines[0] == year:
+            lines = self._daily_heat_lines[1]
+        else:
+            lines = self._get_time_series(
+                year=year, day=True, include_expected_reading=False
+            )["ForbrugsLinjer"]
         if str(lines.get("AntLinjer")) == "0":
             return {}
 
         readings = {}
         scales = {"kwh": 1, "mwh": 1000, "gj": 1 / 0.0036}
         for line in lines["TForbrugsLinje"]:
+            if str(line.get("EkskluderetMedFilter")).lower() == "true":
+                continue
             start = datetime.strptime(line["FraDatoStr"], "%d-%m-%Y").date()
             end = datetime.strptime(line["TilDatoStr"], "%d-%m-%Y").date()
             if end - start != timedelta(days=1):
@@ -672,14 +680,16 @@ class Eforsyning:
         #
         # The latest year marker is set by the heating company but could be a manual process on their side.
         day_data = None
+        self._daily_heat_lines = None
+        day_year = datetime.now().year
 
         # Try "invalid" year first if January and the year marker is not updated.
         _LOGGER.debug(
             f"{datetime.now().month} - {datetime.now().year} - {self._latest_year}"
         )
-        if datetime.now().month == 1 and datetime.now().year > self._latest_year:
+        if datetime.now().month == 1 and day_year > self._latest_year:
             day_data = self._get_time_series(
-                year=datetime.now().year,
+                year=day_year,
                 day=True,  # NOTE: Pulling daily data is required to get non-averaged temperature measurements
                 from_date=datetime.now() - timedelta(days=1),
                 to_date=datetime.now(),
@@ -691,10 +701,11 @@ class Eforsyning:
                 )
                 day_data = None
 
-        if day_data == None:
+        if day_data is None:
             # Fetch the daily use data using the API based yearly marker
+            day_year = self._latest_year
             day_data = self._get_time_series(
-                year=self._latest_year,
+                year=day_year,
                 day=True,  # NOTE: Pulling daily data is required to get non-averaged temperature measurements
                 from_date=datetime.now() - timedelta(days=1),
                 to_date=datetime.now(),
@@ -702,8 +713,9 @@ class Eforsyning:
 
         # if there is a connection error, no data is returned, so don't try to parse it.
         if day_data:
-            if self._is_water_supply == False:
+            if not self._is_water_supply:
                 result = self._parse_result_heating(day_data)
+                self._daily_heat_lines = day_year, day_data["ForbrugsLinjer"]
                 # Handle data from the billing
                 billing_data = self._get_billing_details()
                 billing_result = self._parse_result_billing(billing_data)
@@ -935,6 +947,9 @@ class Eforsyning:
                     # "kWh-TV2-Used" : metering_data['energy-tv2-used'],
                 }
             )
+
+            if (flag := str(fl.get("Fiktiv")).lower()) in {"true", "false"}:
+                metering_data["data"][-1]["calculated"] = flag == "true"
 
         _LOGGER.debug(f"Done parsing results")
         return metering_data

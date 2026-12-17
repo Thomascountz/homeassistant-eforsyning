@@ -92,7 +92,7 @@ async def _async_write_days(
 ) -> None:
     statistic_id = f"{DOMAIN}:heat_energy_{entry.entry_id.lower()}"
     # At one row per day this is a small series. Recorder's existing changes
-    # preserve measured days outside the response, including older billing years.
+    # preserve days outside the response, including older billing years.
     recorder = get_instance(hass)
     await recorder.async_recorder_ready.wait()
 
@@ -112,15 +112,15 @@ async def _async_write_days(
     history = await hourly_rows(datetime.fromtimestamp(0, UTC), None, {"change", "sum"})
     existing = {datetime.fromtimestamp(row["start"], UTC): row for row in history}
     amounts = {start: row["change"] for start, row in existing.items()}
-    measured = {
+    reported = {
         datetime.combine(day, time.min, COPENHAGEN).astimezone(UTC): kwh
         for day, kwh in readings.items()
     }
-    first = min(measured)
+    first = min(reported)
     if not existing or first < min(existing):
         amounts[first - timedelta(hours=1)] = 0
-    amounts.update(measured)
-    for start in measured:
+    amounts.update(reported)
+    for start in reported:
         # Recorder flushes its last daily bucket by advancing 24 hours. On a
         # 25-hour day that is still 23:00 Sunday; carry the sum through that hour.
         closing = start + timedelta(days=1)

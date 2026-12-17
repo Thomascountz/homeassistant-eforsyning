@@ -191,12 +191,16 @@ class EforsyningSensor(CoordinatorEntity, SensorEntity):
             elif self.entity_description.attribute_data:
                 self._attrs["data"] = []
                 for data_point in self.coordinator.data["data"]:
-                    self._attrs["data"].append(
-                        {
-                            "date": data_point["DateTo"],
-                            "value": data_point[self.entity_description.attribute_data],
-                        }
-                    )
+                    point = {
+                        "date": data_point["DateTo"],
+                        "value": data_point[self.entity_description.attribute_data],
+                    }
+                    if (
+                        self.entity_description.key == "energy-used"
+                        and "calculated" in data_point
+                    ):
+                        point["calculated"] = data_point["calculated"]
+                    self._attrs["data"].append(point)
 
         return self._attrs
 

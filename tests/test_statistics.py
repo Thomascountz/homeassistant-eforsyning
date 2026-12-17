@@ -30,7 +30,7 @@ async def test_late_days_restart_and_revision(recorder_mock, hass, freezer) -> N
         history = await recorder_mock.async_add_executor_job(
             statistics_during_period,
             hass,
-            datetime(2025, 12, 14, tzinfo=UTC),
+            datetime(2025, 12, 13, tzinfo=UTC),
             None,
             {statistic_id},
             "day",
@@ -53,11 +53,18 @@ async def test_late_days_restart_and_revision(recorder_mock, hass, freezer) -> N
             (monday, 12, 12),
             (tuesday, 8, 20),
         ]
-    years[2025][monday] = 13
+    # Upgrade in place: the supplier revises Monday and fills a previously
+    # missing day. The old Tuesday reading must not be added a second time.
+    sunday = date(2025, 12, 14)
+    years[2025].update({sunday: 4, monday: 13})
     api.get_daily_heat.reset_mock()
     await async_import_heat(hass, entry, api, closed_year)
     api.get_daily_heat.assert_called_once_with(2025)
-    assert (await daily_results())[1:] == [(monday, 13, 13), (tuesday, 8, 21)]
+    assert (await daily_results())[-3:] == [
+        (sunday, 4, 4),
+        (monday, 13, 17),
+        (tuesday, 8, 25),
+    ]
 
 
 async def test_danish_clock_changes_and_july_rollover(recorder_mock, hass) -> None:
